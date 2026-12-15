@@ -75,8 +75,22 @@ export async function createVideoAction(formData: FormData) {
     return { success: false, message: 'Kelas tidak ditemukan.' };
   }
 
+  const uploadedVideoPath = String(formData.get('uploadedVideoPath') || '').trim();
   const uploadedVideo = formData.get('videoFile');
-  if (sourceType === 'video' && uploadedVideo instanceof File && uploadedVideo.size > 0) {
+
+  if (sourceType === 'video' && uploadedVideoPath) {
+    if (
+      !uploadedVideoPath.startsWith(`${parsed.data.classId}/`) ||
+      uploadedVideoPath.includes('..')
+    ) {
+      return { success: false, message: 'Path file video tidak valid.' };
+    }
+    sourceUrl = `storage://${uploadedVideoPath}`;
+  } else if (
+    sourceType === 'video' &&
+    uploadedVideo instanceof File &&
+    uploadedVideo.size > 0
+  ) {
     if (uploadedVideo.size > MAX_VIDEO_SIZE_BYTES) {
       return { success: false, message: 'Ukuran file video maksimal 100 MB.' };
     }
@@ -120,6 +134,9 @@ export async function createVideoAction(formData: FormData) {
   });
 
   if (error) {
+    if (uploadedVideoPath) {
+      await supabase.storage.from('video-files').remove([uploadedVideoPath]);
+    }
     return { success: false, message: error.message };
   }
 
@@ -143,6 +160,13 @@ export async function deleteVideoAction(videoId: string) {
     return { success: false, message: 'Akses ditolak.' };
   }
 
+  const { data: existing } = await supabase
+    .from('videos')
+    .select('source_url')
+    .eq('id', videoId)
+    .eq('created_by', profile.id)
+    .single();
+
   const { error } = await supabase
     .from('videos')
     .delete()
@@ -151,6 +175,11 @@ export async function deleteVideoAction(videoId: string) {
 
   if (error) {
     return { success: false, message: error.message };
+  }
+
+  if (existing?.source_url?.startsWith('storage://')) {
+    const filePath = existing.source_url.replace('storage://', '');
+    await supabase.storage.from('video-files').remove([filePath]);
   }
 
   revalidatePath('/videos');

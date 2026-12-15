@@ -3,147 +3,87 @@
 import React, { useState, useTransition } from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight,
-  ListChecks,
+  Calendar,
+  CheckCircle2,
+  Edit3,
+  FileText,
   PlusCircle,
   Trash2,
+  Video,
+  ArrowRight,
 } from 'lucide-react';
-import type { Assignment, ClassRoom, QuestionType, UserRole } from '@/types';
+import type { Assignment, ClassRoom, UserRole } from '@/types';
 import {
-  createAssignmentAction,
+  createTextAssignmentAction,
   deleteAssignmentAction,
+  updateTextAssignmentAction,
 } from '@/services/assignment.service';
-import { MIN_PASS_SCORE } from '@/lib/constants/gamification';
 import { formatDateID } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Badge, Card } from '@/components/ui/Card';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
+import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/States';
 import { useToast } from '@/components/ui/ToastProvider';
 
-interface DraftQuestion {
-  questionType: QuestionType;
-  prompt: string;
-  options: string[];
-  correctAnswer: string;
-  gradingKeywords: string[];
-  hint: string;
+function toDateTimeLocal(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
 }
 
-interface AssignmentRow extends Assignment {
-  questionCount: number;
-  passedCount: number;
-  completedAll: boolean;
+export interface TextAssignmentRow extends Assignment {
+  submitted: boolean;
+  submissionCount: number;
+  myScore: number | null;
+  hasVideo: boolean;
 }
 
 interface AssignmentsClientProps {
   role: UserRole;
   classes: Pick<ClassRoom, 'id' | 'name'>[];
-  assignments: AssignmentRow[];
+  assignments: TextAssignmentRow[];
+  migrationPending?: boolean;
 }
 
 export function AssignmentsClient({
   role,
   classes,
   assignments,
+  migrationPending = false,
 }: AssignmentsClientProps) {
   const { showToast } = useToast();
   const [isPending, startTransition] = useTransition();
   const isGuru = role === 'guru';
-
-  const [classId, setClassId] = useState(classes[0]?.id || '');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [dueDate, setDueDate] = useState('');
-  const [expPerQuestion, setExpPerQuestion] = useState(20);
-  const [completionBonusExp, setCompletionBonusExp] = useState(30);
-
-  const [draftType, setDraftType] = useState<QuestionType>('mcq');
-  const [draftPrompt, setDraftPrompt] = useState('');
-  const [draftKey, setDraftKey] = useState('');
-  const [draftHint, setDraftHint] = useState('');
-  const [draftQuestions, setDraftQuestions] = useState<DraftQuestion[]>([]);
+  const [editingAsg, setEditingAsg] = useState<TextAssignmentRow | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
-  const handleAddDraftQuestion = () => {
-    if (!draftPrompt.trim() || !draftKey.trim()) {
-      showToast('Pertanyaan dan kunci jawaban wajib diisi.', 'warning');
-      return;
-    }
-
-    if (draftType === 'mcq') {
-      const opts = draftKey
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (opts.length < 2) {
-        showToast(
-          'Untuk Pilihan Ganda, pisahkan minimal 2 opsi dengan koma (opsi pertama adalah jawaban benar).',
-          'warning'
-        );
-        return;
-      }
-      const correctAnswer = opts[0];
-      const shuffled = [...opts].sort(() => Math.random() - 0.5);
-      setDraftQuestions((prev) => [
-        ...prev,
-        {
-          questionType: 'mcq',
-          prompt: draftPrompt.trim(),
-          options: shuffled,
-          correctAnswer,
-          gradingKeywords: [],
-          hint: draftHint.trim(),
-        },
-      ]);
-    } else {
-      const keywords = draftKey
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      setDraftQuestions((prev) => [
-        ...prev,
-        {
-          questionType: draftType,
-          prompt: draftPrompt.trim(),
-          options: [],
-          correctAnswer: keywords[0] || '',
-          gradingKeywords: keywords,
-          hint: draftHint.trim(),
-        },
-      ]);
-    }
-
-    setDraftPrompt('');
-    setDraftKey('');
-    setDraftHint('');
-    showToast(`Soal #${draftQuestions.length + 1} ditambahkan ke draf.`, 'info');
-  };
-
-  const handleCreateAssignment = (e: React.FormEvent) => {
+  const handleUpdate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (draftQuestions.length === 0) {
-      showToast('Tambahkan minimal 1 soal ke draf terlebih dahulu.', 'warning');
-      return;
-    }
-
+    const formData = new FormData(e.currentTarget);
     startTransition(async () => {
-      const res = await createAssignmentAction({
-        classId,
-        title,
-        description,
-        dueDate: dueDate ? new Date(dueDate).toISOString() : null,
-        passingScore: MIN_PASS_SCORE,
-        expPerQuestion,
-        completionBonusExp,
-        questions: draftQuestions,
-      });
+      const res = await updateTextAssignmentAction(formData);
       showToast(res.message, res.success ? 'success' : 'error');
       if (res.success) {
-        setTitle('');
-        setDescription('');
-        setDueDate('');
-        setDraftQuestions([]);
+        setEditingAsg(null);
+      }
+    });
+  };
+
+  const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+
+    startTransition(async () => {
+      const res = await createTextAssignmentAction(formData);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) {
+        form.reset();
       }
     });
   };
@@ -160,19 +100,29 @@ export function AssignmentsClient({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-black text-slate-800">
-          {isGuru ? 'Tugas Bertahap & Penilaian' : 'Tugas Bertahap'}
-        </h1>
+        <h1 className="text-2xl font-black text-slate-800">Tugas Kelas</h1>
         <p className="text-xs text-slate-500">
-          Setiap soal memiliki standar kelulusan minimal {MIN_PASS_SCORE} untuk membuka
-          soal berikutnya.
+          {isGuru
+            ? 'Berikan instruksi tugas dalam bentuk teks, tinjau tautan video siswa, beri nilai, dan diskusikan di kolom komentar.'
+            : 'Baca instruksi tugas dari guru, kumpulkan tautan video hasil tugasmu, dan lihat komentar guru.'}
         </p>
       </div>
 
+      {migrationPending && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs font-semibold text-amber-900">
+          Database belum menjalankan migrasi{' '}
+          <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
+            supabase/migrations/0004_text_assignments_and_comments.sql
+          </code>
+          . Jalankan file SQL tersebut di Supabase Dashboard → SQL Editor agar fitur Tugas
+          Teks, Link Video, dan Komentar aktif.
+        </div>
+      )}
+
       {assignments.length === 0 ? (
         <EmptyState
-          icon={<ListChecks className="h-6 w-6" />}
-          title="Belum Ada Tugas Bertahap"
+          icon={<FileText className="h-6 w-6" />}
+          title="Belum Ada Tugas"
           description="Tugas yang diterbitkan guru untuk kelas Anda akan tampil di sini."
         />
       ) : (
@@ -185,24 +135,40 @@ export function AssignmentsClient({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="indigo">{asg.classes?.name || 'Kelas'}</Badge>
-                  <Badge variant="amber">Min. Nilai {asg.passing_score}</Badge>
-                  <Badge variant="slate">{asg.questionCount} Soal</Badge>
+                  <Badge variant="amber">+{asg.exp_reward ?? 30} EXP</Badge>
                   {asg.due_date && (
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                      <Calendar className="h-3 w-3" />
                       Deadline: {formatDateID(asg.due_date)}
                     </span>
                   )}
                 </div>
                 <h2 className="text-lg font-black text-slate-800">{asg.title}</h2>
-                <p className="text-xs text-slate-500">{asg.description}</p>
+                <p className="line-clamp-2 whitespace-pre-line text-xs text-slate-600">
+                  {asg.description}
+                </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-3">
-                {!isGuru && (
-                  <span className="text-xs font-extrabold text-slate-600">
-                    {asg.passedCount}/{asg.questionCount} Lulus
+              <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                {isGuru ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
+                    <Video className="h-3.5 w-3.5 text-indigo-600" />
+                    {asg.submissionCount} Pengumpulan
+                  </span>
+                ) : asg.myScore !== null ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Nilai: {asg.myScore}
+                  </span>
+                ) : asg.hasVideo ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-3 py-1 text-xs font-extrabold text-indigo-700">
+                    <Video className="h-3.5 w-3.5" /> Video Terkumpul
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+                    Belum Dikumpulkan
                   </span>
                 )}
+
                 <Link
                   href={`/assignments/${asg.id}`}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold text-white shadow ${
@@ -212,23 +178,32 @@ export function AssignmentsClient({
                   }`}
                 >
                   {isGuru
-                    ? 'Pantau & Nilai Siswa'
-                    : asg.completedAll
-                    ? 'Lihat Hasil'
-                    : asg.passedCount > 0
-                    ? 'Lanjutkan'
-                    : 'Kerjakan'}
+                    ? 'Periksa & Komentari'
+                    : asg.hasVideo
+                    ? 'Lihat & Komentar'
+                    : 'Kumpulkan Link Video'}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
+
                 {isGuru && (
-                  <button
-                    type="button"
-                    onClick={() => setDeleteId(asg.id)}
-                    className="rounded-xl bg-rose-50 p-2.5 text-rose-600 hover:bg-rose-100"
-                    title="Hapus Tugas"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditingAsg(asg)}
+                      className="rounded-xl bg-slate-100 p-2.5 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                      title="Edit Tugas"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteId(asg.id)}
+                      className="rounded-xl bg-rose-50 p-2.5 text-rose-600 hover:bg-rose-100"
+                      title="Hapus Tugas"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </>
                 )}
               </div>
             </Card>
@@ -236,20 +211,19 @@ export function AssignmentsClient({
         </div>
       )}
 
-      {isGuru && classes.length > 0 && (
+      {isGuru && classes.length > 0 && !migrationPending && (
         <Card className="space-y-4 p-6">
           <h3 className="flex items-center gap-2 text-lg font-extrabold text-slate-800">
             <PlusCircle className="h-5 w-5 text-indigo-600" />
-            Buat Tugas Bertahap Baru
+            Buat Tugas Baru (Instruksi Teks)
           </h3>
 
-          <form onSubmit={handleCreateAssignment} className="space-y-4">
+          <form onSubmit={handleCreate} className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <select
-                value={classId}
-                onChange={(e) => setClassId(e.target.value)}
+                name="classId"
                 required
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold"
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-indigo-500"
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -259,149 +233,143 @@ export function AssignmentsClient({
               </select>
               <input
                 type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                name="title"
                 required
-                placeholder="Judul Tugas Bertahap"
-                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm sm:col-span-2"
+                minLength={3}
+                placeholder="Judul Tugas (mis: Praktik Presentasi / Video Eksperimen)"
+                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 sm:col-span-2"
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Deskripsi singkat tugas..."
-                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
-              />
-              <input
-                type="datetime-local"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
-              />
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  value={expPerQuestion}
-                  onChange={(e) => setExpPerQuestion(Number(e.target.value))}
-                  min={5}
-                  max={100}
-                  title="EXP per soal"
-                  placeholder="EXP/Soal"
-                  className="w-1/2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold"
-                />
-                <input
-                  type="number"
-                  value={completionBonusExp}
-                  onChange={(e) => setCompletionBonusExp(Number(e.target.value))}
-                  min={0}
-                  max={200}
-                  title="Bonus EXP selesai semua"
-                  placeholder="Bonus EXP"
-                  className="w-1/2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold"
-                />
-              </div>
-            </div>
+            <textarea
+              name="description"
+              rows={4}
+              required
+              minLength={5}
+              placeholder="Tuliskan instruksi atau deskripsi tugas secara lengkap (siswa akan mengumpulkan hasil tugas dalam bentuk tautan video)..."
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+            />
 
-            <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-extrabold uppercase text-slate-600">
-                  Builder Soal ({draftQuestions.length} Soal dalam Draf)
-                </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                  Deadline (Opsional):
+                  <input
+                    type="datetime-local"
+                    name="dueDate"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                  Reward EXP:
+                  <input
+                    type="number"
+                    name="expReward"
+                    defaultValue={30}
+                    min={0}
+                    max={300}
+                    className="w-20 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold"
+                  />
+                </label>
               </div>
 
-              {draftQuestions.length > 0 && (
-                <div className="space-y-1.5">
-                  {draftQuestions.map((dq, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                    >
-                      <span className="font-bold text-slate-700">
-                        #{idx + 1} [{dq.questionType.toUpperCase()}] {dq.prompt}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftQuestions((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="text-rose-500 hover:text-rose-700"
-                      >
-                        Hapus
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <select
-                  value={draftType}
-                  onChange={(e) => setDraftType(e.target.value as QuestionType)}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold"
-                >
-                  <option value="mcq">Pilihan Ganda</option>
-                  <option value="short">Isian Singkat</option>
-                  <option value="essay">Esai (Kata Kunci)</option>
-                </select>
-                <input
-                  type="text"
-                  value={draftPrompt}
-                  onChange={(e) => setDraftPrompt(e.target.value)}
-                  placeholder="Tulis pertanyaan soal..."
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:col-span-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={draftKey}
-                  onChange={(e) => setDraftKey(e.target.value)}
-                  placeholder={
-                    draftType === 'mcq'
-                      ? 'Opsi dipisah koma (Opsi ke-1 = jawaban benar)'
-                      : 'Kata kunci jawaban dipisah koma'
-                  }
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-                <input
-                  type="text"
-                  value={draftHint}
-                  onChange={(e) => setDraftHint(e.target.value)}
-                  placeholder="Petunjuk jika siswa belum lulus (opsional)"
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                />
-              </div>
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                onClick={handleAddDraftQuestion}
-              >
-                + Tambah Soal ke Draf
-              </Button>
-            </div>
-
-            <div className="flex justify-end">
               <Button type="submit" loading={isPending} size="sm">
-                Publikasikan Tugas Bertahap
+                Publikasikan Tugas
               </Button>
             </div>
           </form>
         </Card>
       )}
 
+      <Modal
+        open={!!editingAsg}
+        onClose={() => setEditingAsg(null)}
+        title="Edit Tugas Kelas"
+        subtitle={editingAsg?.classes?.name || ''}
+        maxWidthClass="max-w-lg"
+      >
+        {editingAsg && (
+          <form onSubmit={handleUpdate} className="space-y-4 p-6">
+            <input type="hidden" name="id" value={editingAsg.id} />
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Judul Tugas
+              </label>
+              <input
+                type="text"
+                name="title"
+                required
+                minLength={3}
+                defaultValue={editingAsg.title}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Instruksi Tugas (Teks)
+              </label>
+              <textarea
+                name="description"
+                rows={4}
+                required
+                minLength={5}
+                defaultValue={editingAsg.description}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Deadline (Opsional)
+                </label>
+                <input
+                  type="datetime-local"
+                  name="dueDate"
+                  defaultValue={toDateTimeLocal(editingAsg.due_date)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">
+                  Reward EXP
+                </label>
+                <input
+                  type="number"
+                  name="expReward"
+                  min={0}
+                  max={300}
+                  defaultValue={editingAsg.exp_reward ?? 30}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setEditingAsg(null)}
+              >
+                Batal
+              </Button>
+              <Button type="submit" size="sm" loading={isPending}>
+                Simpan Perubahan
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       <ConfirmModal
         open={!!deleteId}
         onClose={() => setDeleteId(null)}
         onConfirm={handleDelete}
         loading={isPending}
-        title="Hapus Tugas Bertahap?"
-        message="Seluruh soal dan riwayat pengumpulan siswa pada tugas ini akan dihapus permanen."
+        title="Hapus Tugas?"
+        message="Seluruh pengumpulan video, nilai, dan komentar pada tugas ini akan dihapus permanen."
         confirmLabel="Ya, Hapus Tugas"
       />
     </div>

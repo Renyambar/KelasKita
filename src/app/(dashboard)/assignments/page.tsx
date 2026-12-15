@@ -1,5 +1,8 @@
 import { requireAuthenticatedProfile } from '@/services/auth-helper';
-import { AssignmentsClient } from '@/components/assignments/AssignmentsClient';
+import {
+  AssignmentsClient,
+  type TextAssignmentRow,
+} from '@/components/assignments/AssignmentsClient';
 
 export default async function AssignmentsPage({
   searchParams,
@@ -17,43 +20,31 @@ export default async function AssignmentsPage({
   let query = supabase
     .from('assignments')
     .select(
-      '*, classes(id, name, code), assignment_questions(id), assignment_submissions(id, completed_all, student_id)'
+      '*, classes(id, name, code), assignment_submissions(id, student_id, video_url, score)'
     )
+    .eq('assignment_type', 'task')
     .order('created_at', { ascending: false });
 
   if (classId && classId !== 'ALL') {
     query = query.eq('class_id', classId);
   }
 
-  const { data: assignments } = await query;
+  const { data: assignments, error } = await query;
 
-  // Hitung soal yang sudah lulus untuk siswa
-  const { data: myPassedAnswers } =
-    profile.role === 'siswa'
-      ? await supabase
-          .from('assignment_answers')
-          .select('question_id, is_passed, submission:assignment_submissions(assignment_id)')
-          .eq('student_id', profile.id)
-          .eq('is_passed', true)
-      : { data: [] };
+  const migrationPending = Boolean(
+    error && error.message.toLowerCase().includes('assignment_type')
+  );
 
-  const passedCountByAssignment = new Map<string, number>();
-  (myPassedAnswers || []).forEach((a: any) => {
-    const asgId = a.submission?.assignment_id;
-    if (asgId) {
-      passedCountByAssignment.set(asgId, (passedCountByAssignment.get(asgId) || 0) + 1);
-    }
-  });
-
-  const rows = (assignments || []).map((a: any) => {
-    const mySub = (a.assignment_submissions || []).find(
-      (s: any) => s.student_id === profile.id
-    );
+  const rows: TextAssignmentRow[] = (assignments || []).map((a: any) => {
+    const subs = (a.assignment_submissions || []) as any[];
+    const mySub = subs.find((s) => s.student_id === profile.id);
+    const validSubs = subs.filter((s) => Boolean(s.video_url));
     return {
       ...a,
-      questionCount: (a.assignment_questions || []).length,
-      passedCount: passedCountByAssignment.get(a.id) || 0,
-      completedAll: !!mySub?.completed_all,
+      submitted: !!mySub,
+      submissionCount: validSubs.length,
+      myScore: mySub?.score ?? null,
+      hasVideo: Boolean(mySub?.video_url),
     };
   });
 
@@ -62,6 +53,7 @@ export default async function AssignmentsPage({
       role={profile.role}
       classes={classes || []}
       assignments={rows}
+      migrationPending={migrationPending}
     />
   );
 }

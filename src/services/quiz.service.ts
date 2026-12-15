@@ -7,7 +7,10 @@ import {
   computeQuizPoints,
   computeQuizRank,
 } from '@/lib/utils/grading';
-import { quizGameCreateSchema } from '@/lib/validations/schemas';
+import {
+  quizGameCreateSchema,
+  quizGameUpdateSchema,
+} from '@/lib/validations/schemas';
 import { requireAuthenticatedProfile } from './auth-helper';
 import { awardExpIdempotent, syncStudentBadges } from './gamification.service';
 import { notifyClassMembers } from './notification.service';
@@ -98,6 +101,145 @@ export async function deleteQuizGameAction(gameId: string) {
   if (error) return { success: false, message: error.message };
   revalidatePath('/quiz');
   return { success: true, message: 'Quiz Game berhasil dihapus.' };
+}
+
+/**
+ * Mengambil data Arena Quiz Game beserta kunci jawaban untuk diedit oleh Guru pembuatnya.
+ */
+export async function getQuizGameForEditAction(gameId: string) {
+  const { profile } = await requireAuthenticatedProfile();
+  if (profile.role !== 'guru') {
+    return { success: false, message: 'Akses ditolak.' };
+  }
+
+  const admin = createAdminClient();
+  const { data: game } = await admin
+    .from('quiz_games')
+    .select('*')
+    .eq('id', gameId)
+    .eq('created_by', profile.id)
+    .single();
+
+  if (!game) {
+    return { success: false, message: 'Quiz Game tidak ditemukan atau bukan milik Anda.' };
+  }
+
+  const { data: questions } = await admin
+    .from('quiz_questions')
+    .select('*')
+    .eq('game_id', gameId)
+    .order('question_order', { ascending: true });
+
+  return {
+    success: true,
+    game,
+    questions: questions || [],
+  };
+}
+
+/**
+ * Guru memperbarui Arena Quiz Game (metadata + daftar soal).
+ */
+export async function updateQuizGameAction(payload: unknown) {
+  const { profile } = await requireAuthenticatedProfile();
+  if (profile.role !== 'guru') {
+    return { success: false, message: 'Hanya guru yang dapat mengedit Quiz Game.' };
+  }
+
+  const parsed = quizGameUpdateSchema.safeParse(payload);
+  if (!parsed.success) {
+    return {
+      success: false,
+      message: parsed.error.issues[0]?.message || 'Data Quiz Game tidak valid.',
+    };
+  }
+
+  const admin = createAdminClient();
+  const { data: existing } = await admin
+    .from('quiz_games')
+    .select('id, created_by')
+    .eq('id', parsed.data.id)
+    .eq('created_by', profile.id)
+    .single();
+
+  if (!existing) {
+    return { success: false, message: 'Quiz Game tidak ditemukan atau bukan milik Anda.' };
+  }
+
+  const { error: updErr } = await admin
+    .from('quiz_games')
+    .update({
+      title: parsed.data.title,
+      category: parsed.data.category,
+      difficulty: parsed.data.difficulty,
+      time_per_question: parsed.data.timePerQuestion,
+      exp_reward: parsed.data.expReward,
+    })
+    .eq('id', parsed.data.id);
+
+  if (updErr) {
+    return { success: false, message: updErr.message };
+  }
+
+  const { data: oldQuestions } = await admin
+    .from('quiz_questions')
+    .select('id')
+    .eq('game_id', parsed.data.id);
+
+  const keepIds = new Set(
+    parsed.data.questions.map((q) => q.id).filter(Boolean) as string[]
+  );
+  const toDeleteIds = (oldQuestions || [])
+    .map((q) => q.id)
+    .filter((id) => !keepIds.has(id));
+
+  if (toDeleteIds.length > 0) {
+    await admin.from('quiz_questions').delete().in('id', toDeleteIds);
+  }
+
+  // Offset sementara question_order agar tidak bentrok constraint UNIQUE (game_id, question_order)
+  for (let i = 0; i < parsed.data.questions.length; i++) {
+    const q = parsed.data.questions[i];
+    if (q.id) {
+      await admin
+        .from('quiz_questions')
+        .update({ question_order: 10000 + i })
+        .eq('id', q.id)
+        .eq('game_id', parsed.data.id);
+    }
+  }
+
+  for (let i = 0; i < parsed.data.questions.length; i++) {
+    const q = parsed.data.questions[i];
+    const rowData = {
+      question_order: i + 1,
+      prompt: q.prompt,
+      options: q.options,
+      correct_option_index: Math.min(
+        Math.max(0, q.correctOptionIndex),
+        Math.max(0, q.options.length - 1)
+      ),
+      hint: q.hint,
+    };
+
+    if (q.id) {
+      await admin
+        .from('quiz_questions')
+        .update(rowData)
+        .eq('id', q.id)
+        .eq('game_id', parsed.data.id);
+    } else {
+      await admin.from('quiz_questions').insert({
+        game_id: parsed.data.id,
+        ...rowData,
+      });
+    }
+  }
+
+  revalidatePath('/quiz');
+  revalidatePath(`/quiz/${parsed.data.id}`);
+  revalidatePath('/dashboard');
+  return { success: true, message: `Quiz Game "${parsed.data.title}" berhasil diperbarui!` };
 }
 
 export async function startQuizAttemptAction(gameId: string) {

@@ -92,6 +92,7 @@ export const videoSchema = z.object({
 });
 
 export const assignmentQuestionInputSchema = z.object({
+  id: z.string().uuid().optional(),
   questionType: z.enum(['mcq', 'short', 'essay']),
   prompt: z.string().trim().min(3, 'Pertanyaan minimal 3 karakter.'),
   options: z.array(z.string().trim()).default([]),
@@ -111,6 +112,16 @@ export const assignmentCreateSchema = z.object({
   questions: z.array(assignmentQuestionInputSchema).min(1, 'Minimal 1 soal wajib ditambahkan.'),
 });
 
+export const assignmentUpdateSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(3, 'Judul quiz minimal 3 karakter.').max(150),
+  description: z.string().trim().max(1000).default(''),
+  dueDate: z.string().nullable().optional(),
+  expPerQuestion: z.coerce.number().int().min(5).max(100).default(20),
+  completionBonusExp: z.coerce.number().int().min(0).max(200).default(30),
+  questions: z.array(assignmentQuestionInputSchema).min(1, 'Minimal 1 soal wajib ada.'),
+});
+
 export const submitAssignmentAnswerSchema = z.object({
   assignmentId: z.string().uuid(),
   questionId: z.string().uuid(),
@@ -123,7 +134,45 @@ export const manualGradeSchema = z.object({
   feedback: z.string().trim().max(1000).default(''),
 });
 
+export const textAssignmentCreateSchema = z.object({
+  classId: z.string().uuid('Pilih kelas terlebih dahulu.'),
+  title: z.string().trim().min(3, 'Judul tugas minimal 3 karakter.').max(150),
+  description: z.string().trim().min(5, 'Instruksi tugas minimal 5 karakter.').max(5000),
+  dueDate: z.string().nullable().optional(),
+  expReward: z.coerce.number().int().min(0).max(300).default(30),
+});
+
+export const textAssignmentUpdateSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(3, 'Judul tugas minimal 3 karakter.').max(150),
+  description: z.string().trim().min(5, 'Instruksi tugas minimal 5 karakter.').max(5000),
+  dueDate: z.string().nullable().optional(),
+  expReward: z.coerce.number().int().min(0).max(300).default(30),
+});
+
+export const submitVideoAssignmentSchema = z.object({
+  assignmentId: z.string().uuid(),
+  videoUrl: z
+    .string()
+    .trim()
+    .url('Masukkan tautan video yang valid (awali dengan https://...).')
+    .max(1000),
+  studentNote: z.string().trim().max(2000).default(''),
+});
+
+export const gradeTextSubmissionSchema = z.object({
+  submissionId: z.string().uuid(),
+  score: z.coerce.number().int().min(0).max(100),
+  feedback: z.string().trim().max(1000).default(''),
+});
+
+export const assignmentCommentSchema = z.object({
+  submissionId: z.string().uuid(),
+  content: z.string().trim().min(1, 'Komentar tidak boleh kosong.').max(2000),
+});
+
 export const quizQuestionInputSchema = z.object({
+  id: z.string().uuid().optional(),
   prompt: z.string().trim().min(3),
   options: z.array(z.string().trim().min(1)).min(2).max(6),
   correctOptionIndex: z.coerce.number().int().min(0),
@@ -138,6 +187,16 @@ export const quizGameCreateSchema = z.object({
   timePerQuestion: z.coerce.number().int().min(5).max(120).default(20),
   expReward: z.coerce.number().int().min(5).max(200).default(35),
   questions: z.array(quizQuestionInputSchema).min(1, 'Minimal 1 soal quiz wajib ditambahkan.'),
+});
+
+export const quizGameUpdateSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(3, 'Judul Quiz Game minimal 3 karakter.').max(150),
+  category: z.string().trim().min(1).max(60).default('Umum'),
+  difficulty: z.enum(['Mudah', 'Menengah', 'Sulit', 'Kustom']).default('Menengah'),
+  timePerQuestion: z.coerce.number().int().min(5).max(120).default(20),
+  expReward: z.coerce.number().int().min(5).max(200).default(35),
+  questions: z.array(quizQuestionInputSchema).min(1, 'Minimal 1 soal quiz wajib ada.'),
 });
 
 export const forumPostSchema = z.object({

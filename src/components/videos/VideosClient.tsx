@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ClassRoom, UserRole, Video, VideoProgress } from '@/types';
 import { createVideoAction, deleteVideoAction } from '@/services/video.service';
+import { createClient } from '@/lib/supabase/client';
 import { MAX_VIDEO_SIZE_BYTES } from '@/lib/constants/gamification';
 import { formatDateID, formatTimeMMSS } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
@@ -50,6 +51,7 @@ export function VideosClient({
 }: VideosClientProps) {
   const { showToast } = useToast();
   const [isPending, startTransition] = useTransition();
+  const [isUploading, setIsUploading] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [sourceMode, setSourceMode] = useState<'youtube' | 'video' | 'interactive'>('youtube');
@@ -78,21 +80,63 @@ export function VideosClient({
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     const formData = new FormData(form);
     formData.set('sourceType', sourceMode);
     const file = formData.get('videoFile');
-    if (sourceMode === 'video' && file instanceof File && file.size > MAX_VIDEO_SIZE_BYTES) {
-      showToast('Ukuran file video maksimal 100 MB.', 'error');
-      return;
+    const classId = String(formData.get('classId') || '');
+
+    if (sourceMode === 'video' && file instanceof File && file.size > 0) {
+      if (file.size > MAX_VIDEO_SIZE_BYTES) {
+        showToast('Ukuran file video maksimal 100 MB.', 'error');
+        return;
+      }
+      if (file.type && !['video/mp4', 'video/webm', 'video/ogg'].includes(file.type)) {
+        showToast('Format video harus MP4, WebM, atau OGG.', 'error');
+        return;
+      }
     }
-    startTransition(async () => {
-      const res = await createVideoAction(formData);
-      showToast(res.message, res.success ? 'success' : 'error');
-      if (res.success) form.reset();
-    });
+
+    setIsUploading(true);
+    try {
+      if (sourceMode === 'video' && file instanceof File && file.size > 0) {
+        const supabase = createClient();
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storagePath = `${classId}/${Date.now()}_${safeName}`;
+        const { error: uploadErr } = await supabase.storage
+          .from('video-files')
+          .upload(storagePath, file, {
+            contentType: file.type || 'video/mp4',
+            upsert: false,
+          });
+
+        if (uploadErr) {
+          showToast(`Gagal mengunggah video: ${uploadErr.message}`, 'error');
+          return;
+        }
+
+        // Hapus binary video dari FormData agar tidak melebihi batas payload 4.5 MB Vercel
+        formData.delete('videoFile');
+        formData.set('uploadedVideoPath', storagePath);
+      }
+
+      startTransition(async () => {
+        try {
+          const res = await createVideoAction(formData);
+          showToast(res.message, res.success ? 'success' : 'error');
+          if (res.success) form.reset();
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'Gagal menyimpan video.',
+            'error'
+          );
+        }
+      });
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleDelete = () => {
@@ -390,8 +434,8 @@ export function VideosClient({
             />
 
             <div className="flex justify-end">
-              <Button type="submit" loading={isPending} size="sm">
-                Publikasikan Video
+              <Button type="submit" loading={isPending || isUploading} size="sm">
+                {isUploading ? 'Mengunggah Video...' : 'Publikasikan Video'}
               </Button>
             </div>
           </form>

@@ -17,6 +17,7 @@ import {
   deleteMaterialAction,
   getAttachmentSignedUrlAction,
 } from '@/services/material.service';
+import { createClient } from '@/lib/supabase/client';
 import { MAX_ATTACHMENT_SIZE_BYTES } from '@/lib/constants/gamification';
 import { formatDateID, formatFileSize } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
@@ -32,6 +33,15 @@ interface MaterialsClientProps {
   materials: Material[];
 }
 
+const ALLOWED_ATTACHMENT_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'image/png',
+  'image/jpeg',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
 export function MaterialsClient({
   role,
   classes,
@@ -39,6 +49,7 @@ export function MaterialsClient({
 }: MaterialsClientProps) {
   const { showToast } = useToast();
   const [isPending, startTransition] = useTransition();
+  const [isUploading, setIsUploading] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -59,20 +70,70 @@ export function MaterialsClient({
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     const formData = new FormData(form);
     const file = formData.get('attachment');
-    if (file instanceof File && file.size > MAX_ATTACHMENT_SIZE_BYTES) {
-      showToast('Ukuran lampiran maksimal 10 MB.', 'error');
-      return;
+    const classId = String(formData.get('classId') || '');
+
+    if (file instanceof File && file.size > 0) {
+      if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+        showToast('Ukuran lampiran maksimal 10 MB.', 'error');
+        return;
+      }
+      if (file.type && !ALLOWED_ATTACHMENT_TYPES.has(file.type)) {
+        showToast(
+          'Format file tidak didukung. Gunakan PDF, TXT, DOCX, PPTX, PNG, atau JPG.',
+          'error'
+        );
+        return;
+      }
     }
-    startTransition(async () => {
-      const res = await createMaterialAction(formData);
-      showToast(res.message, res.success ? 'success' : 'error');
-      if (res.success) form.reset();
-    });
+
+    setIsUploading(true);
+    try {
+      if (file instanceof File && file.size > 0) {
+        const supabase = createClient();
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storagePath = `${classId}/${Date.now()}_${safeName}`;
+        const contentType = file.type || 'application/pdf';
+
+        const { error: uploadErr } = await supabase.storage
+          .from('material-attachments')
+          .upload(storagePath, file, {
+            contentType,
+            upsert: false,
+          });
+
+        if (uploadErr) {
+          showToast(`Gagal mengunggah lampiran: ${uploadErr.message}`, 'error');
+          return;
+        }
+
+        // Hapus binary file dari FormData agar tidak melebihi batas payload 4.5 MB Vercel
+        formData.delete('attachment');
+        formData.set('attachmentPath', storagePath);
+        formData.set('attachmentName', file.name);
+        formData.set('attachmentSize', String(file.size));
+        formData.set('attachmentMimeType', contentType);
+      }
+
+      startTransition(async () => {
+        try {
+          const res = await createMaterialAction(formData);
+          showToast(res.message, res.success ? 'success' : 'error');
+          if (res.success) form.reset();
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : 'Gagal menyimpan materi.',
+            'error'
+          );
+        }
+      });
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleComplete = (materialId: string) => {
@@ -278,8 +339,8 @@ export function MaterialsClient({
                     className="w-20 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-bold"
                   />
                 </label>
-                <Button type="submit" loading={isPending} size="sm">
-                  Publikasikan Materi
+                <Button type="submit" loading={isPending || isUploading} size="sm">
+                  {isUploading ? 'Mengunggah Lampiran...' : 'Publikasikan Materi'}
                 </Button>
               </div>
             </div>

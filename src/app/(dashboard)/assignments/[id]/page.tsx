@@ -1,13 +1,12 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { requireAuthenticatedProfile } from '@/services/auth-helper';
 import {
-  AssignmentDetailClient,
-  type TeacherMonitorRow,
-} from '@/components/assignments/AssignmentDetailClient';
+  TextAssignmentDetailClient,
+  type TeacherVideoSubmissionRow,
+} from '@/components/assignments/TextAssignmentDetailClient';
 import type {
   Assignment,
-  AssignmentAnswer,
-  AssignmentQuestionPublic,
+  AssignmentComment,
   AssignmentSubmission,
 } from '@/types';
 
@@ -29,62 +28,59 @@ export default async function AssignmentDetailPage({
     notFound();
   }
 
-  // Hanya kolom publik yang di-select (kunci jawaban & grading_keywords tidak pernah dikirim ke browser)
-  const { data: questions } = await supabase
-    .from('assignment_questions')
-    .select('id, assignment_id, question_order, question_type, prompt, options, hint')
-    .eq('assignment_id', id)
-    .order('question_order', { ascending: true });
+  // Jika item bertipe 'quiz' (eks-Tugas Bertahap), arahkan ke halaman Quiz Bertahap
+  if (assignment.assignment_type === 'quiz') {
+    redirect(`/quiz/practice/${assignment.id}`);
+  }
 
   if (profile.role === 'guru') {
-    const [{ data: members }, { data: submissions }, { data: answers }] =
-      await Promise.all([
-        supabase
-          .from('class_members')
-          .select('student:profiles!class_members_student_id_fkey(id, full_name, email)')
-          .eq('class_id', assignment.class_id),
-        supabase
-          .from('assignment_submissions')
-          .select('*')
-          .eq('assignment_id', id),
-        supabase
-          .from('assignment_answers')
-          .select('*, submission:assignment_submissions!inner(assignment_id)')
-          .eq('submission.assignment_id', id),
-      ]);
+    const [{ data: members }, { data: submissions }] = await Promise.all([
+      supabase
+        .from('class_members')
+        .select('student:profiles!class_members_student_id_fkey(id, full_name, email)')
+        .eq('class_id', assignment.class_id),
+      supabase
+        .from('assignment_submissions')
+        .select('*')
+        .eq('assignment_id', id),
+    ]);
+
+    const subIds = (submissions || []).map((s: any) => s.id);
+    const { data: comments } =
+      subIds.length > 0
+        ? await supabase
+            .from('assignment_comments')
+            .select('*, author:profiles!assignment_comments_author_id_fkey(id, full_name, role)')
+            .in('submission_id', subIds)
+            .order('created_at', { ascending: true })
+        : { data: [] };
 
     const subByStudent = new Map(
-      (submissions || []).map((s: any) => [s.student_id, s])
+      (submissions || []).map((s: any) => [s.student_id, s as AssignmentSubmission])
     );
 
-    const monitorRows: TeacherMonitorRow[] = (members || []).map((m: any) => {
+    const teacherRows: TeacherVideoSubmissionRow[] = (members || []).map((m: any) => {
       const student = m.student;
-      const sub = subByStudent.get(student.id);
-      const ansRecord: Record<string, AssignmentAnswer> = {};
-      (answers || [])
-        .filter((a: any) => a.student_id === student.id)
-        .forEach((a: any) => {
-          ansRecord[a.question_id] = a;
-        });
-
+      const sub = subByStudent.get(student.id) ?? null;
+      const rowComments = sub
+        ? ((comments || []).filter((c: any) => c.submission_id === sub.id) as AssignmentComment[])
+        : [];
       return {
         studentId: student.id,
         studentName: student.full_name,
         studentEmail: student.email,
-        highestUnlockedOrder: sub?.highest_unlocked_order || 1,
-        completedAll: !!sub?.completed_all,
-        answersByQuestionId: ansRecord,
+        submission: sub,
+        comments: rowComments,
       };
     });
 
     return (
-      <AssignmentDetailClient
+      <TextAssignmentDetailClient
         role={profile.role}
         assignment={assignment as Assignment}
-        questions={(questions || []) as AssignmentQuestionPublic[]}
         mySubmission={null}
-        myAnswers={[]}
-        teacherMonitorRows={monitorRows}
+        myComments={[]}
+        teacherRows={teacherRows}
       />
     );
   }
@@ -96,21 +92,21 @@ export default async function AssignmentDetailPage({
     .eq('student_id', profile.id)
     .maybeSingle();
 
-  const { data: myAnswers } = submission
+  const { data: myComments } = submission
     ? await supabase
-        .from('assignment_answers')
-        .select('*')
+        .from('assignment_comments')
+        .select('*, author:profiles!assignment_comments_author_id_fkey(id, full_name, role)')
         .eq('submission_id', submission.id)
+        .order('created_at', { ascending: true })
     : { data: [] };
 
   return (
-    <AssignmentDetailClient
+    <TextAssignmentDetailClient
       role={profile.role}
       assignment={assignment as Assignment}
-      questions={(questions || []) as AssignmentQuestionPublic[]}
       mySubmission={(submission as AssignmentSubmission) ?? null}
-      myAnswers={(myAnswers || []) as AssignmentAnswer[]}
-      teacherMonitorRows={[]}
+      myComments={(myComments || []) as AssignmentComment[]}
+      teacherRows={[]}
     />
   );
 }

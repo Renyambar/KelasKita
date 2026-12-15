@@ -122,6 +122,8 @@ export interface Assignment {
   title: string;
   description: string;
   due_date: string | null;
+  assignment_type?: 'quiz' | 'task';
+  exp_reward?: number;
   passing_score: number;
   exp_per_question: number;
   completion_bonus_exp: number;
@@ -155,8 +157,24 @@ export interface AssignmentSubmission {
   completed_all: boolean;
   bonus_claimed: boolean;
   highest_unlocked_order: number;
+  video_url?: string;
+  student_note?: string;
+  score?: number | null;
+  feedback?: string;
+  graded_by?: string | null;
+  graded_at?: string | null;
+  exp_claimed?: boolean;
   submitted_at: string | null;
   updated_at: string;
+}
+
+export interface AssignmentComment {
+  id: string;
+  submission_id: string;
+  author_id: string;
+  content: string;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'full_name' | 'role'>;
 }
 
 export interface AssignmentAnswer {

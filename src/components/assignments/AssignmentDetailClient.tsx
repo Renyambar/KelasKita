@@ -137,10 +137,10 @@ export function AssignmentDetailClient({
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <Link
-            href="/assignments"
+            href="/quiz"
             className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-600 hover:text-slate-900"
           >
-            <ArrowLeft className="h-4 w-4" /> Kembali ke Daftar Tugas
+            <ArrowLeft className="h-4 w-4" /> Kembali ke Halaman Quiz
           </Link>
           <Badge variant="amber">Minimal Lulus: {assignment.passing_score}</Badge>
         </div>
@@ -321,10 +321,10 @@ export function AssignmentDetailClient({
     <div className="mx-auto max-w-3xl space-y-5">
       <div className="flex items-center justify-between">
         <Link
-          href="/assignments"
+          href="/quiz"
           className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-600 hover:text-slate-900"
         >
-          <ArrowLeft className="h-4 w-4" /> Kembali ke Daftar Tugas
+          <ArrowLeft className="h-4 w-4" /> Kembali ke Halaman Quiz
         </Link>
         <Badge variant="amber">Syarat Lanjut: Nilai ≥ {assignment.passing_score}</Badge>
       </div>

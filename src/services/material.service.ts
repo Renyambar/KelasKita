@@ -50,10 +50,30 @@ export async function createMaterialAction(formData: FormData) {
     return { success: false, message: 'Kelas tidak ditemukan atau bukan tanggung jawab Anda.' };
   }
 
-  // Validasi file lampiran jika ada
+  // Cek lampiran yang sudah diunggah langsung dari browser ke Supabase Storage (menghindari batas 4.5 MB Vercel)
+  const attachmentPath = String(formData.get('attachmentPath') || '').trim();
+  const attachmentName = String(formData.get('attachmentName') || '').trim();
+  const attachmentSize = Number(formData.get('attachmentSize') || 0);
+  const attachmentMimeType = String(
+    formData.get('attachmentMimeType') || 'application/octet-stream'
+  ).trim();
+
+  if (attachmentPath) {
+    if (
+      !attachmentPath.startsWith(`${parsed.data.classId}/`) ||
+      attachmentPath.includes('..')
+    ) {
+      return { success: false, message: 'Path lampiran tidak valid.' };
+    }
+    if (attachmentSize > MAX_ATTACHMENT_SIZE_BYTES) {
+      return { success: false, message: 'Ukuran lampiran maksimal 10 MB.' };
+    }
+  }
+
+  // Fallback jika file dikirim langsung via FormData (< 4.5 MB)
   const attachment = formData.get('attachment');
   let validFile: File | null = null;
-  if (attachment instanceof File && attachment.size > 0) {
+  if (!attachmentPath && attachment instanceof File && attachment.size > 0) {
     if (attachment.size > MAX_ATTACHMENT_SIZE_BYTES) {
       return { success: false, message: 'Ukuran lampiran maksimal 10 MB.' };
     }
@@ -80,10 +100,29 @@ export async function createMaterialAction(formData: FormData) {
     .single();
 
   if (matError || !material) {
+    if (attachmentPath) {
+      await supabase.storage.from('material-attachments').remove([attachmentPath]);
+    }
     return { success: false, message: matError?.message || 'Gagal menyimpan materi.' };
   }
 
-  if (validFile) {
+  if (attachmentPath) {
+    const { error: attErr } = await supabase.from('material_attachments').insert({
+      material_id: material.id,
+      file_name: attachmentName || attachmentPath.split('/').pop() || 'lampiran',
+      file_path: attachmentPath,
+      file_size: Math.max(0, Math.floor(attachmentSize)),
+      mime_type: attachmentMimeType,
+      uploaded_by: profile.id,
+    });
+
+    if (attErr) {
+      return {
+        success: false,
+        message: `Materi tersimpan, namun metadata lampiran gagal disimpan: ${attErr.message}`,
+      };
+    }
+  } else if (validFile) {
     const safeName = validFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const storagePath = `${parsed.data.classId}/${material.id}/${Date.now()}_${safeName}`;
     const buffer = Buffer.from(await validFile.arrayBuffer());

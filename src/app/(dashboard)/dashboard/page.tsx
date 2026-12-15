@@ -225,7 +225,7 @@ export default async function DashboardPage({
                 (pendingAnswers || []).map((ans: any) => (
                   <Link
                     key={ans.id}
-                    href={`/assignments/${ans.question?.assignment_id}`}
+                    href={`/quiz/practice/${ans.question?.assignment_id}`}
                     className="flex items-center justify-between rounded-xl bg-slate-50 p-3 text-xs transition hover:bg-indigo-50"
                   >
                     <div>
@@ -467,10 +467,10 @@ export default async function DashboardPage({
               >
                 <div>
                   <p className="font-extrabold text-indigo-900">
-                    Selesaikan {pendingAsgCount} Tugas Bertahap
+                    Selesaikan {pendingAsgCount} Tugas / Quiz
                   </p>
                   <p className="text-indigo-700">
-                    Raih nilai minimal {MIN_PASS_SCORE} per soal untuk klaim bonus EXP.
+                    Kumpulkan tugas tepat waktu untuk memperoleh bonus EXP.
                   </p>
                 </div>
                 <span className="rounded-lg bg-indigo-600 px-3 py-1.5 font-extrabold text-white">
